@@ -485,6 +485,7 @@ function finCalcState() {
   if (!Array.isArray(st.ops)) st.ops = [];
   if (!Array.isArray(st.cortes)) st.cortes = [];
   if (typeof st.retiro !== 'string') st.retiro = '';
+  if (typeof st.retirado !== 'string') st.retirado = '';
   return st;
 }
 
@@ -536,6 +537,44 @@ function finCalcCambiarFechaCarga(v) {
   const st = finCalcState();
   st.fecha = v;
   finCalcSave(st);
+}
+
+// Monto escrito por el usuario (acepta 8103, 8103.50 o 8.103,50). Vacío = 0.
+function finCalcParse(str) {
+  let v = String(str == null ? '' : str).trim().replace('$', '').replace(/\s/g, '');
+  if (v.indexOf(',') >= 0) v = v.replace(/\./g, '').replace(',', '.');
+  const n = parseFloat(v);
+  return isNaN(n) ? 0 : n;
+}
+
+function finCalcFavorHtml(fav) {
+  if (fav < -0.004) return `<span style="color:#c00000">SE RETIRÓ DE MÁS: US$ ${finCalcFmt(-fav)}</span>`;
+  return `<span style="color:#1f3864">US$ ${finCalcFmt(fav)}</span>`;
+}
+
+// Recalcula "queda a favor" mientras se escribe el monto retirado
+function finCalcRetiradoLive(el) {
+  const disp = parseFloat(el.dataset.disp) || 0;
+  const fav = Math.round((disp - finCalcParse(el.value)) * 100) / 100;
+  const sp = el.closest('[data-favorbox]');
+  const t = sp && sp.querySelector('[data-favor]');
+  if (t) t.innerHTML = finCalcFavorHtml(fav);
+  const pend = document.querySelector('[data-pendiente]');
+  if (pend) pend.innerHTML = finCalcFavorHtml(fav);
+}
+
+function finCalcCambiarRetirado(v) {
+  const st = finCalcState();
+  st.retirado = v;
+  finCalcSave(st);
+}
+
+function finCalcCambiarRetiradoCorte(i, v) {
+  const st = finCalcState();
+  if (!st.cortes[i]) return;
+  st.cortes[i].retirado = v;
+  finCalcSave(st);
+  finCalcMostrar();
 }
 
 function finCalcCambiarRetiro(v) {
@@ -590,9 +629,10 @@ function finCalcBorrarFila(i) {
 function finCalcCerrarCorte() {
   const st = finCalcState();
   if (!st.ops.length) return;
-  st.cortes.push({ cerrado: new Date().toISOString(), retiro: st.retiro || '', ops: st.ops });
+  st.cortes.push({ cerrado: new Date().toISOString(), retiro: st.retiro || '', retirado: st.retirado || '', ops: st.ops });
   st.ops = [];
   st.retiro = '';
+  st.retirado = '';
   finCalcSave(st);
   finCalcMostrar();
   const m = document.getElementById('fcalc_monto');
@@ -638,7 +678,24 @@ function finCalcMostrar() {
 
   // Corte en curso
   const t = finCalcTot(st.ops);
+  // Saldo a favor que arrastra cada corte: lo que no se retiró pasa al próximo retiro
+  let carry = 0;
+  const chain = st.cortes.map(c => {
+    const disp = carry + finCalcTot(c.ops).usd;
+    const ret = finCalcParse(c.retirado);
+    const fav = Math.round((disp - ret) * 100) / 100;
+    const r = { antes: carry, disp, ret, fav };
+    carry = fav;
+    return r;
+  });
+  const carryActual = carry;
+  const dispActual = carryActual + t.usd;
+  const retActual = finCalcParse(st.retirado);
+  const favActual = Math.round((dispActual - retActual) * 100) / 100;
   h += '<div style="font-weight:700;color:#1f3864;margin:6px 0 2px">Corte en curso</div>';
+  if (!st.ops.length && Math.abs(carryActual) > 0.004) {
+    h += `<div style="font-size:13px;margin:4px 0 8px">A favor del retiro anterior: <b>US$ ${finCalcFmt(carryActual)}</b> (se suma al próximo corte)</div>`;
+  }
   if (!st.ops.length) {
     h += '<div style="font-size:12px;color:#888;margin-bottom:8px">Sin operaciones. Elegí la fecha y empezá a cargar.</div>';
   } else {
@@ -653,6 +710,15 @@ function finCalcMostrar() {
         <label for="fcalc_retiro" style="font-size:12px;font-weight:700;color:#1f3864">SE RETIRÓ EL:</label>
         <input id="fcalc_retiro" type="date" value="${st.retiro || ''}" onchange="finCalcCambiarRetiro(this.value)" style="font-size:13px;padding:3px 6px;border:1px solid #bbb;border-radius:4px">
       </div>
+    </div>
+    <div data-favorbox style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:4px 0 8px;padding:8px 10px;border:1px solid #bbb;border-radius:8px;background:#fff">
+      ${Math.abs(carryActual) > 0.004 ? `<div style="font-size:13px">A favor del retiro anterior: <b>US$ ${finCalcFmt(carryActual)}</b></div>` : ''}
+      <div style="font-size:13px">DISPONIBLE A RETIRAR: <b>US$ ${finCalcFmt(dispActual)}</b></div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <label for="fcalc_retirado" style="font-size:12px;font-weight:700;color:#1f3864">RETIRADO REALMENTE (US$):</label>
+        <input id="fcalc_retirado" inputmode="decimal" placeholder="${Math.floor(dispActual)}" value="${st.retirado || ''}" data-disp="${dispActual}" oninput="finCalcRetiradoLive(this)" onchange="finCalcCambiarRetirado(this.value)" style="width:120px;font-size:14px;padding:4px 6px;border:1px solid #bbb;border-radius:4px">
+      </div>
+      <div style="font-size:14px;font-weight:700">QUEDA A FAVOR: <span data-favor>${finCalcFavorHtml(favActual)}</span></div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
       <button onclick="finCalcCerrarCorte()" style="padding:8px 14px;font-size:14px;font-weight:700;border:0;border-radius:6px;background:#1f3864;color:#fff;cursor:pointer">✂️ Cerrar corte y guardar</button>
@@ -672,7 +738,7 @@ function finCalcMostrar() {
         : fechas[0] === fechas[fechas.length-1] ? finCalcFechaTxt(fechas[0])
         : finCalcFechaTxt(fechas[0]) + ' al ' + finCalcFechaTxt(fechas[fechas.length-1]);
       h += `<details style="border:1px solid #d0d5dd;border-radius:8px;margin:6px 0;padding:6px 10px">
-        <summary style="cursor:pointer;font-weight:700">Corte ${i+1} · ${rango} · ${c.ops.length} op. · <span style="color:#1a7a1a">US$ ${finCalcFmt(ct.usd)}</span> · se retiró el: ${c.retiro ? finCalcFechaTxt(c.retiro) : '—'}</summary>
+        <summary style="cursor:pointer;font-weight:700">Corte ${i+1} · ${rango} · ${c.ops.length} op. · <span style="color:#1a7a1a">US$ ${finCalcFmt(ct.usd)}</span> · se retiró el: ${c.retiro ? finCalcFechaTxt(c.retiro) : '—'} · retirado: US$ ${finCalcFmt(chain[i].ret)} · a favor: ${finCalcFavorHtml(chain[i].fav)}</summary>
         <div style="overflow-x:auto"><table>${th.replace('<th></th>','')}<tbody>`;
       c.ops.forEach((o, j) => {
         h += `<tr><td>${j+1}</td><td>${finCalcFechaTxt(o.f)}</td><td>${finCalcFmt(o.monto)}</td><td>${o.porc}</td><td>${finCalcFmt(o.subtotal)}</td><td>${finCalcFmt(o.dolar)}</td><td>${finCalcFmt(o.usd)}</td></tr>`;
@@ -681,11 +747,17 @@ function finCalcMostrar() {
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px">
           <span style="font-size:12px;font-weight:700;color:#1f3864">SE RETIRÓ EL:</span>
           <input type="date" value="${c.retiro || ''}" onchange="finCalcCambiarRetiroCorte(${i},this.value)" style="font-size:13px;padding:3px 6px;border:1px solid #bbb;border-radius:4px">
+          <span style="font-size:12px;font-weight:700;color:#1f3864">RETIRADO REALMENTE (US$):</span>
+          <input inputmode="decimal" value="${c.retirado || ''}" onchange="finCalcCambiarRetiradoCorte(${i},this.value)" style="width:110px;font-size:13px;padding:3px 6px;border:1px solid #bbb;border-radius:4px">
           <button onclick="finCalcBorrarCorte(${i},this)" style="${btnS};color:#c00000">Borrar este corte</button>
+        </div>
+        <div style="font-size:12px;margin-top:6px;color:#444">
+          ${chain[i].antes > 0.004 ? `A favor anterior: US$ ${finCalcFmt(chain[i].antes)} + ` : ''}Total del corte: US$ ${finCalcFmt(ct.usd)} = disponible US$ ${finCalcFmt(chain[i].disp)} · retirado US$ ${finCalcFmt(chain[i].ret)} · <b>queda a favor ${finCalcFavorHtml(chain[i].fav)}</b>
         </div>
       </details>`;
     });
-    h += `<div style="margin:10px 0;font-size:16px;font-weight:700;color:#1a7a1a">TOTAL GENERAL (cortes + en curso): US$ ${finCalcFmt(gUsd)}</div>`;
+    h += `<div style="margin:10px 0;font-size:16px;font-weight:700;color:#1a7a1a">TOTAL GENERAL (cortes + en curso): US$ ${finCalcFmt(gUsd)}</div>
+    <div style="margin:4px 0 10px;font-size:14px;font-weight:700;color:#1f3864">A FAVOR PENDIENTE PARA EL PRÓXIMO RETIRO: <span data-pendiente>${finCalcFavorHtml(favActual)}</span></div>`;
   }
   out.innerHTML = h;
 }
