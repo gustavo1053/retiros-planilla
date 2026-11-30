@@ -334,6 +334,9 @@ function g(k)   { return (DATA[MES] && DATA[MES][k] != null) ? DATA[MES][k] : ''
 function s(k,v) { if (!DATA[MES]) DATA[MES]={}; DATA[MES][k]=v; }
 function nv(v)  { return parseFloat((String(v)).replace(/\./g,'').replace(',','.')) || 0; }
 function fmt(v) { return v ? Math.round(v).toLocaleString('es-AR') : ''; }
+// Dólares: siempre sin decimales y sin redondear hacia arriba (1100,77 → 1100; 1100,12 → 1100)
+function usdT(n) { return Math.trunc(Math.round((n || 0) * 1e6) / 1e6); }
+function fmtUsd(n) { return usdT(n).toLocaleString('es-AR'); }
 
 // ── PERSISTENCIA DE ÚLTIMA VISTA (mes + día) — compartida vía Firebase ──
 async function guardarUltimaVista() {
@@ -518,6 +521,8 @@ function finCalcNum(id) {
   return parseFloat(v);
 }
 
+function finCalcFmtU(n) { return fmtUsd(n); }
+
 function finCalcFmt(n) {
   return n.toLocaleString('es-AR', {minimumFractionDigits:2, maximumFractionDigits:2});
 }
@@ -529,7 +534,7 @@ function finCalcFechaTxt(f) {
 
 function finCalcTot(ops) {
   const t = { monto: 0, subtotal: 0, usd: 0 };
-  ops.forEach(o => { t.monto += o.monto; t.subtotal += o.subtotal; t.usd += o.usd; });
+  ops.forEach(o => { t.monto += o.monto; t.subtotal += o.subtotal; t.usd += usdT(o.usd); });
   return t;
 }
 
@@ -544,12 +549,12 @@ function finCalcParse(str) {
   let v = String(str == null ? '' : str).trim().replace('$', '').replace(/\s/g, '');
   if (v.indexOf(',') >= 0) v = v.replace(/\./g, '').replace(',', '.');
   const n = parseFloat(v);
-  return isNaN(n) ? 0 : n;
+  return isNaN(n) ? 0 : usdT(n);
 }
 
 function finCalcFavorHtml(fav) {
-  if (fav < -0.004) return `<span style="color:#c00000">SE RETIRÓ DE MÁS: US$ ${finCalcFmt(-fav)}</span>`;
-  return `<span style="color:#1f3864">US$ ${finCalcFmt(fav)}</span>`;
+  if (fav < -0.004) return `<span style="color:#c00000">SE RETIRÓ DE MÁS: US$ ${finCalcFmtU(-fav)}</span>`;
+  return `<span style="color:#1f3864">US$ ${finCalcFmtU(fav)}</span>`;
 }
 
 // Recalcula "queda a favor" mientras se escribe el monto retirado
@@ -603,7 +608,7 @@ function finCalcAgregar() {
   err.textContent = '';
   const subtotal = monto - monto * porc / 100;
   st.fecha = fecha;
-  st.ops.push({ f: fecha, monto, porc, dolar, subtotal, usd: subtotal / dolar });
+  st.ops.push({ f: fecha, monto, porc, dolar, subtotal, usd: usdT(subtotal / dolar) });
   finCalcSave(st);
   const m = document.getElementById('fcalc_monto');
   m.value = '';
@@ -694,26 +699,26 @@ function finCalcMostrar() {
   const favActual = Math.round((dispActual - retActual) * 100) / 100;
   h += '<div style="font-weight:700;color:#1f3864;margin:6px 0 2px">Corte en curso</div>';
   if (!st.ops.length && Math.abs(carryActual) > 0.004) {
-    h += `<div style="font-size:13px;margin:4px 0 8px">A favor del retiro anterior: <b>US$ ${finCalcFmt(carryActual)}</b> (se suma al próximo corte)</div>`;
+    h += `<div style="font-size:13px;margin:4px 0 8px">A favor del retiro anterior: <b>US$ ${finCalcFmtU(carryActual)}</b> (se suma al próximo corte)</div>`;
   }
   if (!st.ops.length) {
     h += '<div style="font-size:12px;color:#888;margin-bottom:8px">Sin operaciones. Elegí la fecha y empezá a cargar.</div>';
   } else {
     h += `<div style="overflow-x:auto"><table>${th}<tbody>`;
     st.ops.forEach((o, i) => {
-      h += `<tr><td>${i+1}</td><td><input type="date" value="${o.f || ''}" onchange="finCalcFechaFila(${i},this.value)" style="font-size:12px;padding:2px 4px;border:1px solid #bbb;border-radius:4px"></td><td>${finCalcFmt(o.monto)}</td><td>${o.porc}</td><td>${finCalcFmt(o.subtotal)}</td><td>${finCalcFmt(o.dolar)}</td><td>${finCalcFmt(o.usd)}</td><td><button onclick="finCalcBorrarFila(${i})" title="Quitar" style="border:0;background:none;cursor:pointer;color:#c00000;font-size:14px">✕</button></td></tr>`;
+      h += `<tr><td>${i+1}</td><td><input type="date" value="${o.f || ''}" onchange="finCalcFechaFila(${i},this.value)" style="font-size:12px;padding:2px 4px;border:1px solid #bbb;border-radius:4px"></td><td>${finCalcFmt(o.monto)}</td><td>${o.porc}</td><td>${finCalcFmt(o.subtotal)}</td><td>${finCalcFmt(o.dolar)}</td><td>${finCalcFmtU(o.usd)}</td><td><button onclick="finCalcBorrarFila(${i})" title="Quitar" style="border:0;background:none;cursor:pointer;color:#c00000;font-size:14px">✕</button></td></tr>`;
     });
-    h += `<tr class="rojo"><td colspan="2">SUMA</td><td class="calc-r">${finCalcFmt(t.monto)}</td><td></td><td class="calc-r">${finCalcFmt(t.subtotal)}</td><td></td><td class="calc-r">US$ ${finCalcFmt(t.usd)}</td><td></td></tr></tbody></table></div>
+    h += `<tr class="rojo"><td colspan="2">SUMA</td><td class="calc-r">${finCalcFmt(t.monto)}</td><td></td><td class="calc-r">${finCalcFmt(t.subtotal)}</td><td></td><td class="calc-r">US$ ${finCalcFmtU(t.usd)}</td><td></td></tr></tbody></table></div>
     <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:8px 0">
-      <div style="font-size:15px;font-weight:700;color:#1a7a1a">TOTAL DEL CORTE: US$ ${finCalcFmt(t.usd)}</div>
+      <div style="font-size:15px;font-weight:700;color:#1a7a1a">TOTAL DEL CORTE: US$ ${finCalcFmtU(t.usd)}</div>
       <div style="display:flex;align-items:center;gap:6px;border:1px solid #bbb;border-radius:6px;padding:4px 8px;background:#fff">
         <label for="fcalc_retiro" style="font-size:12px;font-weight:700;color:#1f3864">SE RETIRÓ EL:</label>
         <input id="fcalc_retiro" type="date" value="${st.retiro || ''}" onchange="finCalcCambiarRetiro(this.value)" style="font-size:13px;padding:3px 6px;border:1px solid #bbb;border-radius:4px">
       </div>
     </div>
     <div data-favorbox style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:4px 0 8px;padding:8px 10px;border:1px solid #bbb;border-radius:8px;background:#fff">
-      ${Math.abs(carryActual) > 0.004 ? `<div style="font-size:13px">A favor del retiro anterior: <b>US$ ${finCalcFmt(carryActual)}</b></div>` : ''}
-      <div style="font-size:13px">DISPONIBLE A RETIRAR: <b>US$ ${finCalcFmt(dispActual)}</b></div>
+      ${Math.abs(carryActual) > 0.004 ? `<div style="font-size:13px">A favor del retiro anterior: <b>US$ ${finCalcFmtU(carryActual)}</b></div>` : ''}
+      <div style="font-size:13px">DISPONIBLE A RETIRAR: <b>US$ ${finCalcFmtU(dispActual)}</b></div>
       <div style="display:flex;align-items:center;gap:6px">
         <label for="fcalc_retirado" style="font-size:12px;font-weight:700;color:#1f3864">RETIRADO REALMENTE (US$):</label>
         <input id="fcalc_retirado" inputmode="decimal" placeholder="${Math.floor(dispActual)}" value="${st.retirado || ''}" data-disp="${dispActual}" oninput="finCalcRetiradoLive(this)" onchange="finCalcCambiarRetirado(this.value)" style="width:120px;font-size:14px;padding:4px 6px;border:1px solid #bbb;border-radius:4px">
@@ -738,12 +743,12 @@ function finCalcMostrar() {
         : fechas[0] === fechas[fechas.length-1] ? finCalcFechaTxt(fechas[0])
         : finCalcFechaTxt(fechas[0]) + ' al ' + finCalcFechaTxt(fechas[fechas.length-1]);
       h += `<details style="border:1px solid #d0d5dd;border-radius:8px;margin:6px 0;padding:6px 10px">
-        <summary style="cursor:pointer;font-weight:700">Corte ${i+1} · ${rango} · ${c.ops.length} op. · <span style="color:#1a7a1a">US$ ${finCalcFmt(ct.usd)}</span> · se retiró el: ${c.retiro ? finCalcFechaTxt(c.retiro) : '—'} · retirado: US$ ${finCalcFmt(chain[i].ret)} · a favor: ${finCalcFavorHtml(chain[i].fav)}</summary>
+        <summary style="cursor:pointer;font-weight:700">Corte ${i+1} · ${rango} · ${c.ops.length} op. · <span style="color:#1a7a1a">US$ ${finCalcFmtU(ct.usd)}</span> · se retiró el: ${c.retiro ? finCalcFechaTxt(c.retiro) : '—'} · retirado: US$ ${finCalcFmtU(chain[i].ret)} · a favor: ${finCalcFavorHtml(chain[i].fav)}</summary>
         <div style="overflow-x:auto"><table>${th.replace('<th></th>','')}<tbody>`;
       c.ops.forEach((o, j) => {
-        h += `<tr><td>${j+1}</td><td>${finCalcFechaTxt(o.f)}</td><td>${finCalcFmt(o.monto)}</td><td>${o.porc}</td><td>${finCalcFmt(o.subtotal)}</td><td>${finCalcFmt(o.dolar)}</td><td>${finCalcFmt(o.usd)}</td></tr>`;
+        h += `<tr><td>${j+1}</td><td>${finCalcFechaTxt(o.f)}</td><td>${finCalcFmt(o.monto)}</td><td>${o.porc}</td><td>${finCalcFmt(o.subtotal)}</td><td>${finCalcFmt(o.dolar)}</td><td>${finCalcFmtU(o.usd)}</td></tr>`;
       });
-      h += `<tr class="rojo"><td colspan="2">SUMA</td><td class="calc-r">${finCalcFmt(ct.monto)}</td><td></td><td class="calc-r">${finCalcFmt(ct.subtotal)}</td><td></td><td class="calc-r">US$ ${finCalcFmt(ct.usd)}</td></tr></tbody></table></div>
+      h += `<tr class="rojo"><td colspan="2">SUMA</td><td class="calc-r">${finCalcFmt(ct.monto)}</td><td></td><td class="calc-r">${finCalcFmt(ct.subtotal)}</td><td></td><td class="calc-r">US$ ${finCalcFmtU(ct.usd)}</td></tr></tbody></table></div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px">
           <span style="font-size:12px;font-weight:700;color:#1f3864">SE RETIRÓ EL:</span>
           <input type="date" value="${c.retiro || ''}" onchange="finCalcCambiarRetiroCorte(${i},this.value)" style="font-size:13px;padding:3px 6px;border:1px solid #bbb;border-radius:4px">
@@ -752,11 +757,11 @@ function finCalcMostrar() {
           <button onclick="finCalcBorrarCorte(${i},this)" style="${btnS};color:#c00000">Borrar este corte</button>
         </div>
         <div style="font-size:12px;margin-top:6px;color:#444">
-          ${chain[i].antes > 0.004 ? `A favor anterior: US$ ${finCalcFmt(chain[i].antes)} + ` : ''}Total del corte: US$ ${finCalcFmt(ct.usd)} = disponible US$ ${finCalcFmt(chain[i].disp)} · retirado US$ ${finCalcFmt(chain[i].ret)} · <b>queda a favor ${finCalcFavorHtml(chain[i].fav)}</b>
+          ${chain[i].antes > 0.004 ? `A favor anterior: US$ ${finCalcFmtU(chain[i].antes)} + ` : ''}Total del corte: US$ ${finCalcFmtU(ct.usd)} = disponible US$ ${finCalcFmtU(chain[i].disp)} · retirado US$ ${finCalcFmtU(chain[i].ret)} · <b>queda a favor ${finCalcFavorHtml(chain[i].fav)}</b>
         </div>
       </details>`;
     });
-    h += `<div style="margin:10px 0;font-size:16px;font-weight:700;color:#1a7a1a">TOTAL GENERAL (cortes + en curso): US$ ${finCalcFmt(gUsd)}</div>
+    h += `<div style="margin:10px 0;font-size:16px;font-weight:700;color:#1a7a1a">TOTAL GENERAL (cortes + en curso): US$ ${finCalcFmtU(gUsd)}</div>
     <div style="margin:4px 0 10px;font-size:14px;font-weight:700;color:#1f3864">A FAVOR PENDIENTE PARA EL PRÓXIMO RETIRO: <span data-pendiente>${finCalcFavorHtml(favActual)}</span></div>`;
   }
   out.innerHTML = h;
@@ -792,7 +797,7 @@ function recalcFinanciera() {
   const { k, y: yy, m: mm } = finInfo();
   const fxD = finFx(yy, mm, FIN_DIA);
   const setT = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
-  const usd = (v, r) => r ? 'US$ ' + (v / r).toLocaleString('es-AR', {minimumFractionDigits:2, maximumFractionDigits:2}) : 'sin cotización';
+  const usd = (v, r) => r ? 'US$ ' + fmtUsd(v / r) : 'sin cotización';
   setT('fin_fx_val', fxD.rate ? '' : '← cargá el dólar para ver los USD');
   const day = {a:0, b:0, c:0};
   FIN_TURNOS.forEach(t => {
@@ -820,13 +825,12 @@ function recalcFinanciera() {
   finControl('fin_chk_dia', day.a, day.b, day.c);
   setT('fin_usd_dia', usd(day.a, fxD.rate));
   // 6% de conversión pesos→dólares: se descuenta del total del día y se registra el neto
-  const f2 = v => v.toLocaleString('es-AR', {minimumFractionDigits:2, maximumFractionDigits:2});
   if (fxD.rate) {
-    const bruto = day.a / fxD.rate, fee = bruto * FIN_FEE, neto = bruto - fee;
-    setT('fin_usd_fee', '− US$ ' + f2(fee));
-    setT('fin_usd_neto', 'US$ ' + f2(neto));
-    const reg = JSON.stringify({ pesos: Math.round(day.a), cotizacion: fxD.rate, bruto: +bruto.toFixed(2), comision: +fee.toFixed(2), neto: +neto.toFixed(2) });
-    if (g(`fin_${k}_usdReg`) !== reg) { s(`fin_${k}_usdReg`, reg); s(`fin_${k}_usdNeto`, neto.toFixed(2)); autoSave(); }
+    const bruto = usdT(day.a / fxD.rate), fee = usdT(day.a / fxD.rate * FIN_FEE), neto = bruto - fee;
+    setT('fin_usd_fee', '− US$ ' + fmtUsd(fee));
+    setT('fin_usd_neto', 'US$ ' + fmtUsd(neto));
+    const reg = JSON.stringify({ pesos: Math.round(day.a), cotizacion: fxD.rate, bruto: bruto, comision: fee, neto: neto });
+    if (g(`fin_${k}_usdReg`) !== reg) { s(`fin_${k}_usdReg`, reg); s(`fin_${k}_usdNeto`, String(neto)); autoSave(); }
   } else {
     setT('fin_usd_fee', 'sin cotización'); setT('fin_usd_neto', 'sin cotización');
   }
@@ -843,14 +847,14 @@ function recalcFinanciera() {
     }));
     let fa = 0;
     PANELES.forEach((p,pi) => FIN_TURNOS.forEach(t => fa += nv(g(`fin_${kd}_p${pi}_${t.k}_a`))));
-    if (fa) { const r = finFx(y, m, d).rate; if (r) mesUsd += fa / r * (1 - FIN_FEE); else sinFx = true; }
+    if (fa) { const r = finFx(y, m, d).rate; if (r) mesUsd += usdT(fa / r) - usdT(fa / r * FIN_FEE); else sinFx = true; }
   }
   ['a','b','c'].forEach(c => {
     const e = document.getElementById('fin_mes_'+c);
     if (e) e.textContent = fmt(mes[c]);
   });
   finControl('fin_chk_mes', mes.a, mes.b, mes.c);
-  setT('fin_usd_mes', 'neto US$ ' + mesUsd.toLocaleString('es-AR', {minimumFractionDigits:2, maximumFractionDigits:2}) + (sinFx ? ' (faltan cotizaciones)' : ''));
+  setT('fin_usd_mes', 'neto US$ ' + fmtUsd(mesUsd) + (sinFx ? ' (faltan cotizaciones)' : ''));
 }
 
 function actualizarFlotante(shId) {
