@@ -459,6 +459,7 @@ function renderFinanciera(diaNum) {
   el.innerHTML = h;
   recalcFinanciera();
   finCalcMostrar();
+  finCalcCargar();
 }
 
 // ── Calculadora: monto en pesos − % → subtotal → USD al cambio, con fecha, sumatoria y cortes ──
@@ -469,22 +470,13 @@ function finCalcHoy() {
   return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
 }
 
-function finCalcState() {
-  let st = null;
-  try { st = JSON.parse(g('fcalc_data') || 'null'); } catch (e) { st = null; }
-  if (!st || typeof st !== 'object') {
-    st = { fecha: '', ops: [], cortes: [] };
-    // Migración: operaciones que estaban guardadas solo en este navegador
-    try {
-      const old = JSON.parse(localStorage.getItem('fin_calc_ops') || '[]');
-      if (Array.isArray(old) && old.length) {
-        st.ops = old.map(o => Object.assign({ f: '' }, o));
-        s('fcalc_data', JSON.stringify(st));
-        localStorage.removeItem('fin_calc_ops');
-        autoSave();
-      }
-    } catch (e) {}
-  }
+// El estado vive en un único documento de Firebase ('Calculadora_financiera'), no por mes,
+// así no desaparece al cambiar de mes. Antes de cargarlo se usa la copia local del navegador.
+let FCALC_LOADED = false, FCALC_LOADING = false, FCALC_TIMER = null;
+
+function finCalcNormal(st) {
+  if (!st || typeof st !== 'object') st = {};
+  if (typeof st.fecha !== 'string') st.fecha = '';
   if (!Array.isArray(st.ops)) st.ops = [];
   if (!Array.isArray(st.cortes)) st.cortes = [];
   if (typeof st.retiro !== 'string') st.retiro = '';
@@ -492,9 +484,90 @@ function finCalcState() {
   return st;
 }
 
+function finCalcState() {
+  if (!window._fcalc) {
+    let st = null;
+    try { st = JSON.parse(localStorage.getItem('fcalc_global') || 'null'); } catch (e) {}
+    window._fcalc = finCalcNormal(st);
+  }
+  return window._fcalc;
+}
+
+function finCalcLocal(st) {
+  try { localStorage.setItem('fcalc_global', JSON.stringify(st)); } catch (e) {}
+}
+
 function finCalcSave(st) {
-  s('fcalc_data', JSON.stringify(st));
-  autoSave();
+  window._fcalc = st;
+  finCalcLocal(st);
+  // Nunca se escribe en Firebase antes de haber leído lo que ya había (evita pisar datos)
+  if (!FCALC_LOADED) return;
+  clearTimeout(FCALC_TIMER);
+  FCALC_TIMER = setTimeout(finCalcSubir, 800);
+}
+
+async function finCalcSubir() {
+  try {
+    await window._setDoc(window._doc(window._db, 'retiros_data', 'Calculadora_financiera'),
+      { data: JSON.stringify(window._fcalc), updated: new Date().toISOString() });
+  } catch (e) { console.warn('No se pudo guardar la calculadora', e); }
+}
+
+// Si todavía no existe el documento global, junta lo que se había cargado en cada mes
+async function finCalcMigrar() {
+  const [, anio] = MES.split(' ');
+  const y0 = parseInt(anio), found = [];
+  const jobs = [];
+  for (const y of [y0 - 1, y0]) FIN_MESES.forEach((mn, mi) => jobs.push(
+    window._getDoc(window._doc(window._db, 'retiros_data', `${mn}_${y}`))
+      .then(sn => {
+        if (!sn.exists()) return;
+        const d = JSON.parse(sn.data().data || '{}');
+        if (d.fcalc_data) found.push({ ord: y * 12 + mi, st: finCalcNormal(JSON.parse(d.fcalc_data)) });
+      }).catch(() => {})));
+  await Promise.all(jobs);
+  found.sort((a, b) => a.ord - b.ord);
+  let out = null;
+  found.forEach(f => {
+    if (!f.st.ops.length && !f.st.cortes.length) return;
+    if (!out) { out = finCalcNormal({}); }
+    out.cortes = out.cortes.concat(f.st.cortes);
+    out.ops = out.ops.concat(f.st.ops);
+    out.fecha = f.st.fecha || out.fecha; out.retiro = f.st.retiro; out.retirado = f.st.retirado;
+  });
+  if (!out) {
+    // Operaciones que solo estaban en este navegador (versión anterior)
+    try {
+      const old = JSON.parse(localStorage.getItem('fin_calc_ops') || '[]');
+      if (Array.isArray(old) && old.length) { out = finCalcNormal({}); out.ops = old.map(o => Object.assign({ f: '' }, o)); }
+    } catch (e) {}
+  }
+  return out;
+}
+
+async function finCalcCargar() {
+  if (FCALC_LOADED || FCALC_LOADING) return;
+  FCALC_LOADING = true;
+  try {
+    await new Promise(res => {
+      if (window._fbReady && window._db) return res();
+      const t = setTimeout(res, 4000);
+      window.addEventListener('fbReady', () => { clearTimeout(t); res(); }, { once: true });
+    });
+    if (window._fbReady && window._db) {
+      const sn = await window._getDoc(window._doc(window._db, 'retiros_data', 'Calculadora_financiera'));
+      let st = null, nuevo = false;
+      if (sn.exists()) st = JSON.parse(sn.data().data || 'null');
+      else { st = await finCalcMigrar(); nuevo = !!st; }
+      if (st) { window._fcalc = finCalcNormal(st); finCalcLocal(window._fcalc); }
+      FCALC_LOADED = true;
+      if (nuevo) await finCalcSubir();
+    }
+  } catch (e) { console.warn('No se pudo cargar la calculadora', e); }
+  FCALC_LOADING = false;
+  const f = document.getElementById('fcalc_fecha');
+  if (f) f.value = finCalcState().fecha || '';
+  finCalcMostrar();
 }
 
 function finCalcHtml() {
@@ -600,6 +673,7 @@ function finCalcAgregar() {
   const monto = finCalcNum('fcalc_monto'), porc = finCalcNum('fcalc_porc'), dolar = finCalcNum('fcalc_dolar');
   const fecha = (document.getElementById('fcalc_fecha') || {}).value || '';
   const err = document.getElementById('fcalc_err');
+  if (FCALC_LOADING) { err.textContent = 'Cargando los datos guardados, esperá un segundo y probá de nuevo.'; return; }
   if (!fecha) { err.textContent = 'Ingresá primero la fecha de las cargas.'; return; }
   if (isNaN(monto) || isNaN(porc) || isNaN(dolar) || dolar <= 0) {
     err.textContent = 'Completá monto, porcentaje y dólar con números (el dólar mayor a 0).';
